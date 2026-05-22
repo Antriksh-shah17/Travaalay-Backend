@@ -2,6 +2,53 @@ const express = require("express");
 const router = express.Router();
 const db = require("../config/db");
 
+const fetchUserProfile = (id, callback) => {
+  db.query(
+    `SELECT
+      u.id,
+      u.name,
+      u.email,
+      u.role,
+      u.city,
+      COALESCE(NULLIF(t.phone, ''), u.phone, '') AS phone,
+      u.verified,
+      COALESCE(NULLIF(t.profileImage, ''), u.profileImage, '') AS profileImage
+    FROM users u
+    LEFT JOIN translators t ON t.user_id = u.id
+    WHERE u.id = ?`,
+    [id],
+    (err, result) => {
+      if (err) {
+        callback(err);
+        return;
+      }
+      if (!result.length) {
+        callback(null, null);
+        return;
+      }
+
+      const user = result[0];
+      db.query(
+        "SELECT language FROM user_languages WHERE user_id = ? ORDER BY language ASC",
+        [id],
+        (languageErr, languageRows) => {
+          if (languageErr) {
+            callback(languageErr);
+            return;
+          }
+
+          callback(null, {
+            ...user,
+            languages: languageRows
+              .map((row) => (row.language ?? "").toString().trim())
+              .filter((language) => language.length > 0),
+          });
+        },
+      );
+    },
+  );
+};
+
 router.get("/:id/bookings", (req, res) => {
   const { id } = req.params;
 
@@ -72,11 +119,109 @@ router.get("/:id/bookings", (req, res) => {
 router.get("/:id", (req, res) => {
   const { id } = req.params;
 
-  db.query("SELECT id, name, email, role, city FROM users WHERE id = ?", [id],
-    (err, result) => {
+  fetchUserProfile(id, (err, user) => {
       if (err) return res.status(500).json(err);
-      res.json(result[0]);
-    }
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      res.json(user);
+    });
+});
+
+router.put("/:id", (req, res) => {
+  const { id } = req.params;
+  const { name, city, phone, profileImage, languages } = req.body;
+  const normalizedLanguages = [
+    ...new Set(
+      ((Array.isArray(languages) ? languages : [])).map((language) =>
+        language.toString().trim(),
+      ),
+    ),
+  ].filter((language) => language.isNotEmpty);
+
+  if (!name || !name.toString().trim()) {
+    return res.status(400).json({ message: "Name is required" });
+  }
+
+  db.query(
+    "UPDATE users SET name = ?, city = ?, phone = ?, profileImage = ? WHERE id = ?",
+    [
+      name.toString().trim(),
+      city?.toString().trim() || null,
+      phone?.toString().trim() || null,
+      profileImage?.toString().trim() || null,
+      id,
+    ],
+    (updateErr) => {
+      if (updateErr) return res.status(500).json(updateErr);
+
+      db.query(
+        "UPDATE translators SET phone = ?, profileImage = ? WHERE user_id = ?",
+        [
+          phone?.toString().trim() || "",
+          profileImage?.toString().trim() || "",
+          id,
+        ],
+        (translatorErr) => {
+          if (
+            translatorErr &&
+            translatorErr.code !== "ER_NO_SUCH_TABLE" &&
+            translatorErr.code !== "ER_BAD_FIELD_ERROR"
+          ) {
+            return res.status(500).json(translatorErr);
+          }
+
+          db.query(
+            "DELETE FROM user_languages WHERE user_id = ?",
+            [id],
+            (deleteLanguageErr) => {
+              if (deleteLanguageErr) return res.status(500).json(deleteLanguageErr);
+
+              const insertLanguages = () => {
+                if (!normalizedLanguages.length) {
+                  fetchUserProfile(id, (fetchErr, user) => {
+                    if (fetchErr) return res.status(500).json(fetchErr);
+                    if (!user) {
+                      return res.status(404).json({ message: "User not found" });
+                    }
+                    res.json({
+                      message: "Profile updated successfully",
+                      user,
+                    });
+                  });
+                  return;
+                }
+
+                const languageValues = normalizedLanguages.map((language) => [
+                  id,
+                  language,
+                ]);
+                db.query(
+                  "INSERT INTO user_languages (user_id, language) VALUES ?",
+                  [languageValues],
+                  (insertLanguageErr) => {
+                    if (insertLanguageErr) return res.status(500).json(insertLanguageErr);
+
+                    fetchUserProfile(id, (fetchErr, user) => {
+                      if (fetchErr) return res.status(500).json(fetchErr);
+                      if (!user) {
+                        return res.status(404).json({ message: "User not found" });
+                      }
+                      res.json({
+                        message: "Profile updated successfully",
+                        user,
+                      });
+                    });
+                  },
+                );
+              }
+
+              insertLanguages();
+            },
+          );
+        },
+      );
+    },
   );
 });
 

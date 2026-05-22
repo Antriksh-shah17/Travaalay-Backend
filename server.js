@@ -7,6 +7,37 @@ const { requestLogger, errorLogger } = require("./middleware/loggerMiddleware");
 
 const app = express();
 
+const ensureUsersColumn = (columnName, definition) => {
+  db.query(`SHOW COLUMNS FROM users LIKE '${columnName}'`, (checkErr, results) => {
+    if (checkErr) {
+      logger.error("Failed To Inspect Users Column", {
+        columnName,
+        error: checkErr.message,
+      });
+      return;
+    }
+
+    if (results.length > 0) {
+      return;
+    }
+
+    db.query(
+      `ALTER TABLE users ADD COLUMN ${columnName} ${definition}`,
+      (alterErr) => {
+        if (alterErr) {
+          logger.error("Failed To Add Users Column", {
+            columnName,
+            error: alterErr.message,
+          });
+          return;
+        }
+
+        logger.info("Users Column Added", { columnName });
+      },
+    );
+  });
+};
+
 app.use(cors());
 app.use(express.json());
 
@@ -64,6 +95,15 @@ app.get("/test-db", (req, res) => {
   });
 });
 
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    status: "OK",
+    message: "Server is running",
+    uptime: process.uptime(),
+    timestamp: new Date()
+  });
+});
+
 // ✅ Error logging middleware
 app.use(errorLogger);
 
@@ -92,6 +132,9 @@ logger.info("Server Configuration", {
   port: PORT,
   environment: process.env.NODE_ENV || "development",
 });
+
+ensureUsersColumn("phone", "VARCHAR(30) NULL");
+ensureUsersColumn("profileImage", "VARCHAR(255) NULL");
 
 app.listen(PORT, "0.0.0.0", () => {
   logger.info("🚀 Server Started", {

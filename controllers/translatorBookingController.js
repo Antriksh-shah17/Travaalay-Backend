@@ -4,9 +4,11 @@ const logger = require("../utils/logger");
 const normalizeBookingStatus = (status) => {
   const value = (status || "").toString().trim().toLowerCase();
 
-  if (value === "approved" || value === "confirmed") return "Approved";
+  // The DB stores translator booking states as Pending / Confirmed / Cancelled.
+  // The app may still send Approved / Rejected, so normalize those aliases here.
+  if (value === "approved" || value === "confirmed") return "Confirmed";
   if (value === "rejected" || value === "reject" || value === "cancelled") {
-    return "Rejected";
+    return "Cancelled";
   }
 
   return "Pending";
@@ -243,6 +245,9 @@ exports.updateBookingStatus = async (req, res) => {
       if (err) {
         logger.error("Database Error - Update Translator Booking", { error: err.message });
         return res.status(500).json({ error: "Database error" });
+      }
+      if (!results.affectedRows) {
+        return res.status(404).json({ error: "Booking not found" });
       }
       logger.info(`Translator Booking ${status}`, { bookingId: id });
       res.status(200).json({ message: `Booking status updated to ${status}` });

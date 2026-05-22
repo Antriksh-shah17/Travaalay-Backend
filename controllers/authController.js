@@ -124,7 +124,7 @@ exports.sendOtp = async (req, res) => {
 // 🔥 VERIFY OTP + SIGNUP
 // ========================
 exports.verifySignup = async (req, res) => {
-  const { name, email, password, role, city, otp } = req.body;
+  const { name, email, password, role, city, phone, otp } = req.body;
 
   logger.info("Signup Attempt", { email, name, role });
 
@@ -145,8 +145,8 @@ exports.verifySignup = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     db.query(
-      "INSERT INTO users (name, email, password, role, city, verified) VALUES (?, ?, ?, ?, ?, ?)",
-      [name, email, hashedPassword, role || "user", city || null, true],
+      "INSERT INTO users (name, email, password, role, city, phone, verified) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [name, email, hashedPassword, role || "user", city || null, phone || null, true],
       (err, result) => {
         if (err) {
           logger.error("Database Error - User Registration", { email, error: err.message });
@@ -161,6 +161,7 @@ exports.verifySignup = async (req, res) => {
           name,
           role,
           city,
+          phone,
         });
 
         res.status(201).json({ message: "User registered successfully" });
@@ -230,6 +231,7 @@ exports.login = (req, res) => {
             name: user.name,
             email: user.email,
             city: user.city,
+            phone: user.phone,
             role: user.role,
             verified: user.verified,
           },
